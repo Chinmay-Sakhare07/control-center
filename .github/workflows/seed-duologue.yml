@@ -1,0 +1,54 @@
+name: Seed · Duologue AI
+
+# Weekdays at 10:00 and 16:00 New York time (see seed-medinexus.yml for the EDT/EST pairing).
+# Runs the real duologue-ai pipeline headless: Groq script → TTS → stitched MP3 → Supabase.
+on:
+  schedule:
+    - cron: "0 14 * * 1-5" # 10:00 EDT
+    - cron: "0 15 * * 1-5" # 10:00 EST
+    - cron: "0 20 * * 1-5" # 16:00 EDT
+    - cron: "0 21 * * 1-5" # 16:00 EST
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Write the script but skip TTS and upload"
+        type: boolean
+        default: false
+
+concurrency:
+  group: seed-duologue
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out duologue-ai
+        uses: actions/checkout@v4
+        with:
+          repository: Chinmay-Sakhare07/duologue-ai
+          path: duologue-ai
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            seeders/requirements.txt
+            duologue-ai/requirements.txt
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -r seeders/requirements.txt -r duologue-ai/requirements.txt
+      - name: Seed
+        working-directory: seeders
+        run: python duologue_seed.py
+        env:
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          DUOLOGUE_SRC: ../duologue-ai
+          CC_DATABASE_URL: ${{ secrets.CC_DATABASE_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SUPABASE_URL: ${{ secrets.DUOLOGUE_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.DUOLOGUE_SUPABASE_KEY }}

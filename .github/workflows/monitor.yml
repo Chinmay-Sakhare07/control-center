@@ -1,0 +1,45 @@
+name: Monitor
+
+# Runs every check (uptime, DBs, CI, TLS) and stores the results for the dashboard.
+# GitHub may delay or skip scheduled runs under load; the dashboard flags a stale monitor.
+#
+# Every 45 minutes. Cron can't express that in one line ("*/45" means :00 and :45), but the
+# pattern repeats every 3 hours (00:00, 00:45, 01:30, 02:15, 03:00 ...), so four lines cover it.
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+    - cron: "45 */3 * * *"
+    - cron: "30 1-23/3 * * *"
+    - cron: "15 2-23/3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run checks
+        env:
+          CC_URL: ${{ vars.CC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: bash # GitHub's explicit bash shell adds -o pipefail, so a failed curl fails the step
+        run: |
+          if [ -z "$CC_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set the CC_URL variable and CRON_SECRET secret in this repo's Actions settings"; exit 1
+          fi
+          curl -sS --fail-with-body --max-time 150 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$CC_URL/api/cron/check" | tee result.json
+          echo
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("result.json"))
+          print(f"### Monitor run — {r['ms']/1000:.1f}s")
+          print(" · ".join(f"**{k}** {v}" for k, v in sorted(r["counts"].items())))
+          for d in r["down"]:
+              print(f"- ✕ `{d['target']}` — {d['message']}")
+          EOF

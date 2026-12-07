@@ -1,0 +1,44 @@
+name: Seed · LogBase
+
+# Weekdays at 10:00 and 16:00 New York time (see seed-medinexus.yml for the EDT/EST pairing).
+# Each run back-fills logs across the hours since the previous run, so weekends aren't empty.
+on:
+  schedule:
+    - cron: "0 14 * * 1-5" # 10:00 EDT
+    - cron: "0 15 * * 1-5" # 10:00 EST
+    - cron: "0 20 * * 1-5" # 16:00 EDT
+    - cron: "0 21 * * 1-5" # 16:00 EST
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Generate but don't send"
+        type: boolean
+        default: false
+
+concurrency:
+  group: seed-logbase
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: seeders
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: seeders/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Seed
+        run: python logbase_seed.py
+        env:
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          CC_DATABASE_URL: ${{ secrets.CC_DATABASE_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          LOGBASE_INGEST_KEY: ${{ secrets.LOGBASE_INGEST_KEY }}
