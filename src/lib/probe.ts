@@ -13,6 +13,8 @@ export interface ProbeResult {
 interface ProbeOptions {
   method?: string;
   headers?: Record<string, string>;
+  /** Request body (not sent with cookieRedirects, which only fetches pages). */
+  body?: string;
   timeoutMs?: number;
   /** Follow redirects manually, carrying cookies (Streamlit Cloud needs this). */
   cookieRedirects?: boolean;
@@ -38,6 +40,7 @@ export async function probe(url: string, opts: ProbeOptions = {}): Promise<Probe
       res = await fetch(url, {
         method: opts.method ?? "GET",
         headers,
+        body: opts.body,
         signal: AbortSignal.timeout(timeoutMs),
         cache: "no-store",
         redirect: "follow",

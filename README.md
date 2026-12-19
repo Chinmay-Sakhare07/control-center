@@ -88,6 +88,15 @@ Any seed workflow can be started from the Actions tab, with an optional **dry ru
 - **Recovered:** sent with how long the outage lasted.
 - **Seed runs:** a message only when a run fails or is partial, with a link to the run.
 
+## Console
+
+`/console` (linked from the ledger) is a terminal-style page with one block per project: each component's latest state, the last run of its workflows, and buttons to fire them by hand. The page also has a manual explaining how the whole system works.
+
+- **check** runs that project's suite in the app right away, saves the results and applies the alert rules, exactly as the monitor does.
+- **seed**, **seed --dry-run**, **wake** and **monitor** start the matching GitHub workflow. They need `GITHUB_TOKEN` with *Actions: read and write* on this repo. **seed** writes to the live app, so it asks for a second press.
+
+The browser sends only an operation id. What each id does is fixed in `src/lib/operations.ts`.
+
 ## Removing seeded data
 
 ```bash

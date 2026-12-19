@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { ActionsList, Certificates, ChangeLog, SeedLedger } from "@/components/Panels";
 import { RunChecksButton } from "@/components/RunChecksButton";
@@ -9,6 +10,9 @@ import { statusChanges } from "@/lib/derive";
 import { ago, clock, pct, TZ_LABEL } from "@/lib/format";
 import { loadDashboard, type LatestRow } from "@/lib/queries";
 import { rollup, type Status } from "@/lib/types";
+
+// "Run checks" runs every suite inside a server action; cold starts can take most of a minute.
+export const maxDuration = 120;
 
 export default function Page() {
   return (
@@ -137,6 +141,9 @@ function Masthead({ lastAt, now, stale }: { lastAt: number | null; now: number; 
             </>
           )}
         </span>
+        <Link href="/console" className="link h-8 content-center text-[13px] text-ink-2 hover:text-ink">
+          Console
+        </Link>
         <RunChecksButton />
         <form action="/api/logout" method="post">
           <button className="link h-8 text-[13px] text-ink-2 hover:text-ink">Sign out</button>

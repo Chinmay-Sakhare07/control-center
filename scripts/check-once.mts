@@ -3,10 +3,10 @@ import { existsSync } from "node:fs";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
 
-const { runAllChecks, saveResults } = await import("../src/lib/runner");
+const { runChecks, saveResults } = await import("../src/lib/runner");
 
 const started = Date.now();
-const results = await runAllChecks();
+const results = await runChecks();
 const icon = { up: "✓", degraded: "!", down: "✕", unknown: "?" } as const;
 
 for (const r of results) {

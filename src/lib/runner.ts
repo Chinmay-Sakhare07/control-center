@@ -9,13 +9,21 @@ import { checkMediNexus } from "./checks/medinexus";
 import { checkPortfolio } from "./checks/portfolio";
 import type { CheckResult } from "./types";
 
-const suites: { name: string; run: () => Promise<CheckResult[]> }[] = [
-  { name: "medinexus", run: checkMediNexus },
-  { name: "logbase", run: checkLogBase },
-  { name: "duologue", run: checkDuologue },
-  { name: "portfolio", run: checkPortfolio },
-  { name: "tls", run: async () => [await checkCertificates()] },
-  { name: "github", run: checkGitHubActions },
+export type SuiteId = "medinexus" | "logbase" | "duologue" | "portfolio" | "tls" | "github";
+
+export interface Suite {
+  id: SuiteId;
+  run: () => Promise<CheckResult[]>;
+}
+
+/** Each suite probes one project (or one cross-cutting concern) and returns one row per component. */
+export const SUITES: Suite[] = [
+  { id: "medinexus", run: checkMediNexus },
+  { id: "logbase", run: checkLogBase },
+  { id: "duologue", run: checkDuologue },
+  { id: "portfolio", run: checkPortfolio },
+  { id: "tls", run: async () => [await checkCertificates()] },
+  { id: "github", run: checkGitHubActions },
 ];
 
 /**
@@ -32,15 +40,20 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
-/** Run every check in parallel. A crashing or hanging suite becomes a "down" row instead of failing the run. */
-export async function runAllChecks(): Promise<CheckResult[]> {
+/**
+ * Run suites in parallel (all of them by default). A crashing or hanging suite becomes a "down"
+ * row instead of failing the run. The dashboard reads the newest row per component, so running a
+ * single suite by hand updates just that project.
+ */
+export async function runChecks(only?: readonly SuiteId[]): Promise<CheckResult[]> {
+  const suites = only ? SUITES.filter((s) => only.includes(s.id)) : SUITES;
   const settled = await Promise.allSettled(suites.map((s) => withDeadline(s.run(), SUITE_DEADLINE_MS)));
   // Every suite also reports its own ".runner" row, "up" when it finished, so a crash or
   // timeout clears (and sends "recovered") once the suite completes again.
   const runnerRow = (i: number, status: "up" | "down", message: string): CheckResult => ({
-    targetId: `${suites[i].name}.runner`,
+    targetId: `${suites[i].id}.runner`,
     project: "infra",
-    component: `${suites[i].name} checks`,
+    component: `${suites[i].id} checks`,
     kind: "api",
     status,
     latencyMs: null,
@@ -81,9 +94,9 @@ export async function saveResults(results: CheckResult[]): Promise<string> {
   return runId;
 }
 
-export async function runAndSave() {
+export async function runAndSave(only?: readonly SuiteId[]) {
   const started = Date.now();
-  const results = await runAllChecks();
+  const results = await runChecks(only);
   const runId = await saveResults(results);
   const alerts = await processAlerts(results);
   const counts = results.reduce<Record<string, number>>((acc, r) => ((acc[r.status] = (acc[r.status] ?? 0) + 1), acc), {});

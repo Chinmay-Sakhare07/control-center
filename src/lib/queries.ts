@@ -76,7 +76,10 @@ export async function loadDashboard(): Promise<DashboardData> {
   for (const r of uptime as unknown as { target_id: string; ratio: number | null }[]) up[r.target_id] = r.ratio;
 
   const latestRows = (latest as unknown as LatestRow[]).map((r) => ({ ...r, checked_at: new Date(r.checked_at).toISOString() }));
-  const lastRunAt = latestRows.map((r) => r.checked_at).sort().at(-1) ?? null;
+  // When every suite last ran: the *oldest* of the per-suite ".runner" rows. Checking one project
+  // by hand from the console then can't make a stalled monitor look fresh.
+  const runnerTimes = latestRows.filter((r) => r.target_id.endsWith(".runner")).map((r) => r.checked_at).sort();
+  const lastRunAt = runnerTimes[0] ?? latestRows.map((r) => r.checked_at).sort().at(-1) ?? null;
 
   return {
     latest: latestRows,
