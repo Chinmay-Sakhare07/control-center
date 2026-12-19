@@ -54,9 +54,25 @@ export async function probe(url: string, opts: ProbeOptions = {}): Promise<Probe
     return { ok: true, status: res.status, ms: Date.now() - started, text, json, error: null, headers: res.headers };
   } catch (e) {
     const err = e as Error;
-    const msg = err.name === "TimeoutError" ? `timed out after ${Math.round(timeoutMs / 1000)}s` : err.message;
+    const msg = err.name === "TimeoutError" ? `timed out after ${Math.round(timeoutMs / 1000)}s` : describeFetchError(err);
     return { ok: false, status: null, ms: Date.now() - started, text: "", json: null, error: msg, headers: null };
   }
+}
+
+/** Node's fetch reports every network failure as "fetch failed"; the useful part is in `cause`. */
+function describeFetchError(err: Error): string {
+  const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+  const code = cause?.code;
+  const known: Record<string, string> = {
+    ENOTFOUND: "host not found (DNS) — the service may have been deleted or renamed",
+    ECONNREFUSED: "connection refused",
+    ECONNRESET: "connection reset",
+    ETIMEDOUT: "connection timed out",
+    CERT_HAS_EXPIRED: "TLS certificate expired",
+  };
+  if (code && known[code]) return known[code];
+  if (code || cause?.message) return `${err.message} (${code ?? cause?.message})`;
+  return err.message;
 }
 
 /** Retry once on network failure/timeout — free tiers often fail the very first request while waking. */

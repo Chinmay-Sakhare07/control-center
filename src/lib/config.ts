@@ -26,7 +26,7 @@ export const PROJECTS: ProjectMeta[] = [
     tagline: "Hospital management — scheduling, visits, billing",
     url: urls.medinexusWeb,
     repo: "Chinmay-Sakhare07/MediNexus",
-    stack: ["Netlify", "Render · .NET 9", "Aiven MySQL"],
+    stack: ["Netlify", "Render (.NET 9)", "Aiven MySQL"],
   },
   {
     id: "logbase",
@@ -34,7 +34,7 @@ export const PROJECTS: ProjectMeta[] = [
     tagline: "Log ingestion & analytics platform",
     url: urls.logbaseWeb,
     repo: "Chinmay-Sakhare07/Log_Analytics_System",
-    stack: ["Vercel", "Fly.io · FastAPI", "Astra DB", "Neon Postgres"],
+    stack: ["Vercel", "Fly.io (FastAPI)", "Astra DB", "Neon Postgres"],
   },
   {
     id: "duologue",

@@ -1,98 +1,152 @@
-import { describeAge, hoursSince } from "@/lib/probe";
 import type { WorkflowSummary } from "@/lib/checks/infra";
+import type { StatusChange } from "@/lib/derive";
+import { ago, clock, dayClock, TZ_LABEL } from "@/lib/format";
 import type { DashboardData, LatestRow, SeedRun } from "@/lib/queries";
 import type { Status } from "@/lib/types";
-import { StatusBadge, StatusIcon } from "./StatusBadge";
-
-export function Panel({ title, subtitle, children, action }: { title: string; subtitle?: string; children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border border-line bg-surface-1">
-      <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-        <div>
-          <h2 className="text-sm font-semibold text-ink">{title}</h2>
-          {subtitle && <p className="text-xs text-ink-2">{subtitle}</p>}
-        </div>
-        {action}
-      </header>
-      <div className="px-5 py-4">{children}</div>
-    </section>
-  );
-}
+import { Glyph, StatusMark } from "./Status";
 
 const PROJECT_NAMES: Record<string, string> = {
   medinexus: "MediNexus",
   logbase: "LogBase",
   duologue: "Duologue AI",
   portfolio: "Portfolio",
+  infra: "Command Center",
 };
 
-const SEED_STATUS: Record<string, Status> = {
-  success: "up",
-  partial: "degraded",
-  failed: "down",
-  running: "unknown",
-  skipped: "unknown",
-};
+/** A titled block under a strong rule. No box, no shadow: the rule is the container. */
+export function Section({ title, note, children, className = "" }: { title: string; note?: React.ReactNode; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`border-t border-rule-strong pt-3 ${className}`}>
+      <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-[15px] font-semibold tracking-[-0.005em]">{title}</h2>
+        {note && <div className="text-[12px] text-ink-3">{note}</div>}
+      </header>
+      {children}
+    </section>
+  );
+}
 
-function summarize(run: SeedRun): string {
+// ─── Change log ───────────────────────────────────────────────────────────────
+
+function verb(c: StatusChange): string {
+  if (c.to === "up") return "Recovered";
+  if (c.to === "down") return "Went down";
+  return c.from === "down" ? "Partly recovered" : "Degraded";
+}
+
+export function ChangeLog({ changes }: { changes: StatusChange[] }) {
+  return (
+    <Section title="Changes" note={`Last 24 h · ${TZ_LABEL}`}>
+      {changes.length === 0 ? (
+        <p className="text-ink-2">No status changes in the last 24 hours.</p>
+      ) : (
+        <ol className="space-y-0">
+          {changes.map((c) => (
+            <li key={`${c.targetId}-${c.at}`} className="grid grid-cols-[44px_34px_1fr] items-baseline gap-x-3 border-b border-rule py-2 last:border-b-0">
+              <time className="num text-[12px] text-ink-2" dateTime={c.at}>
+                {clock(c.at)}
+              </time>
+              <span className="flex translate-y-[1px] items-center gap-1" aria-label={`from ${c.from} to ${c.to}`}>
+                <Glyph status={c.from} size={8} />
+                <span className="text-[10px] text-ink-3">›</span>
+                <Glyph status={c.to} size={8} />
+              </span>
+              <span className="min-w-0">
+                <span className="font-medium">{verb(c)}</span>
+                <span className="text-ink-2">
+                  {" "}
+                  · {PROJECT_NAMES[c.project] ?? c.project} {c.component}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Section>
+  );
+}
+
+// ─── Seed runs ────────────────────────────────────────────────────────────────
+
+const SEED_STATUS: Record<string, Status> = { success: "up", partial: "degraded", failed: "down", running: "unknown", skipped: "unknown" };
+const SEED_WORD: Record<string, string> = { success: "Success", partial: "Partial", failed: "Failed", running: "Running", skipped: "Skipped" };
+
+function created(run: SeedRun): string {
   const s = run.summary ?? {};
   const parts = Object.entries(s)
     .filter(([, v]) => typeof v === "number" && v > 0)
-    .map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`);
-  return parts.join(" · ") || (run.status === "skipped" ? String((s as { reason?: string }).reason ?? "outside window") : "—");
+    .map(([k, v]) => `${(v as number).toLocaleString("en-US")} ${k.replace(/_/g, " ")}`);
+  if (parts.length) return parts.join(", ");
+  return run.status === "skipped" ? String((s as { reason?: string }).reason ?? "outside the seed window") : "nothing created";
 }
 
-export function SeedRunsPanel({ data }: { data: DashboardData }) {
+export function SeedLedger({ data, now }: { data: DashboardData; now: number }) {
   const byProject = new Map<string, { total: number; last7d: number }>();
   for (const t of data.seedTotals) {
     const cur = byProject.get(t.project) ?? { total: 0, last7d: 0 };
     byProject.set(t.project, { total: cur.total + t.total, last7d: cur.last7d + t.last7d });
   }
+
   return (
-    <Panel title="Seed activity" subtitle="Synthetic activity · weekdays 10am & 4pm ET">
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {["medinexus", "logbase", "duologue"].map((p) => {
+    <Section title="Seed activity" note={`Weekdays 10:00 & 16:00 ${TZ_LABEL}`}>
+      <dl className="mb-5 grid grid-cols-3 border-y border-rule">
+        {["medinexus", "logbase", "duologue"].map((p, i) => {
           const t = byProject.get(p);
-          const lastRun = data.seedRuns.find((r) => r.project === p && r.status !== "skipped");
+          const last = data.seedRuns.find((r) => r.project === p && r.status !== "skipped");
           return (
-            <div key={p} className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-              <div className="text-xs text-ink-2">{PROJECT_NAMES[p]}</div>
-              <div className="mt-0.5 text-lg font-semibold text-ink tabular">{t?.last7d ?? 0}</div>
-              <div className="text-[11px] text-ink-3">records this week · last run {lastRun ? describeAge(hoursSince(lastRun.started_at)) : "never"}</div>
+            <div key={p} className={`px-4 py-3 ${i ? "border-l border-rule" : "pl-0"}`}>
+              <dt className="label">{PROJECT_NAMES[p]}</dt>
+              <dd className="num mt-1 text-[24px] leading-none font-medium">{(t?.last7d ?? 0).toLocaleString("en-US")}</dd>
+              <dd className="mt-1.5 text-[12px] text-ink-2">
+                records this week
+                <br />
+                {last ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Glyph status={SEED_STATUS[last.status] ?? "unknown"} size={8} />
+                    last run {ago(last.started_at, now)}
+                  </span>
+                ) : (
+                  "no runs yet"
+                )}
+              </dd>
             </div>
           );
         })}
-      </div>
+      </dl>
+
       {data.seedRuns.length === 0 ? (
-        <p className="text-sm text-ink-2">No seed runs yet.</p>
+        <p className="text-ink-2">No seed runs yet. Start each seed workflow once from the Actions tab.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-ink-3">
-              <tr>
-                <th className="pb-2 font-normal">When</th>
-                <th className="pb-2 font-normal">Project</th>
-                <th className="pb-2 font-normal">Result</th>
-                <th className="pb-2 font-normal">Created</th>
+        <div className="-mx-1 overflow-x-auto px-1">
+          <table className="w-full min-w-[560px] text-left">
+            <thead>
+              <tr className="border-b border-rule">
+                <th className="label pb-2 font-medium">Started · {TZ_LABEL}</th>
+                <th className="label pb-2 font-medium">Project</th>
+                <th className="label pb-2 font-medium">Result</th>
+                <th className="label pb-2 font-medium">Created</th>
+                <th className="pb-2" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-line">
+            <tbody>
               {data.seedRuns.slice(0, 12).map((r) => (
-                <tr key={r.id} className="align-top">
-                  <td className="py-2 pr-3 whitespace-nowrap text-ink-2">{describeAge(hoursSince(r.started_at))}</td>
-                  <td className="py-2 pr-3 text-ink">{PROJECT_NAMES[r.project] ?? r.project}</td>
-                  <td className="py-2 pr-3">
-                    {r.run_url ? (
-                      <a href={r.run_url} target="_blank" rel="noreferrer">
-                        <StatusBadge status={SEED_STATUS[r.status] ?? "unknown"} label={r.status} />
-                      </a>
-                    ) : (
-                      <StatusBadge status={SEED_STATUS[r.status] ?? "unknown"} label={r.status} />
-                    )}
+                <tr key={r.id} className="border-b border-rule align-top last:border-b-0">
+                  <td className="num py-2 pr-4 text-[12px] whitespace-nowrap text-ink-2">{dayClock(r.started_at)}</td>
+                  <td className="py-2 pr-4 whitespace-nowrap">{PROJECT_NAMES[r.project] ?? r.project}</td>
+                  <td className="py-2 pr-4">
+                    <StatusMark status={SEED_STATUS[r.status] ?? "unknown"} label={SEED_WORD[r.status] ?? r.status} size={9} className="text-[13px]" />
                   </td>
-                  <td className="py-2 text-ink-2">
-                    {summarize(r)}
-                    {r.error && <div className="mt-0.5 text-xs text-ink-2">⚠ {r.error.slice(0, 160)}</div>}
+                  <td className="py-2 pr-4 text-ink-2">
+                    {created(r)}
+                    {r.trigger.endsWith("-dry") && <span className="label ml-2">dry run</span>}
+                    {r.error && <div className="mt-0.5 text-[12px] text-ink">{r.error.slice(0, 180)}</div>}
+                  </td>
+                  <td className="py-2 text-right text-[12px] whitespace-nowrap">
+                    {r.run_url && (
+                      <a className="link text-ink-2 hover:text-ink" href={r.run_url} target="_blank" rel="noreferrer">
+                        Log ↗
+                      </a>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -100,49 +154,56 @@ export function SeedRunsPanel({ data }: { data: DashboardData }) {
           </table>
         </div>
       )}
-    </Panel>
+    </Section>
   );
 }
 
-export function WorkflowsPanel({ rows }: { rows: LatestRow[] }) {
+// ─── GitHub Actions ───────────────────────────────────────────────────────────
+
+function workflowStatus(w: WorkflowSummary): Status {
+  if (w.status !== "completed") return "unknown";
+  if (w.conclusion === "success") return "up";
+  if (w.conclusion === "failure" || w.conclusion === "timed_out") return "down";
+  return "degraded";
+}
+
+export function ActionsList({ rows, now }: { rows: LatestRow[]; now: number }) {
   const ci = rows.filter((r) => r.kind === "ci");
   return (
-    <Panel title="GitHub Actions" subtitle="Latest run of every workflow, per repo">
-      {ci.length === 0 && <p className="text-sm text-ink-2">No data yet.</p>}
+    <Section title="GitHub Actions" note="Latest run per workflow">
+      {ci.length === 0 && <p className="text-ink-2">No data yet.</p>}
       <div className="space-y-4">
         {ci.map((r) => {
           const d = (r.details ?? {}) as { repo?: string; workflows?: WorkflowSummary[] };
           return (
             <div key={r.target_id}>
-              <div className="mb-1.5 flex items-center gap-2 text-xs">
-                <StatusIcon status={r.status} size={14} />
-                <span className="font-medium text-ink">{d.repo ?? r.component}</span>
-                {!d.workflows?.length && <span className="text-ink-2">{r.message}</span>}
-              </div>
-              <ul className="space-y-1 pl-6">
-                {(d.workflows ?? []).map((w) => {
-                  const st: Status =
-                    w.status !== "completed" ? "unknown" : w.conclusion === "success" ? "up" : w.conclusion === "failure" || w.conclusion === "timed_out" ? "down" : "degraded";
-                  return (
-                    <li key={w.name} className="flex items-center justify-between gap-3 text-xs">
-                      <a href={w.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2 text-ink hover:underline">
-                        <StatusIcon status={st} size={12} />
+              <div className="num mb-1 text-[12px] text-ink-2">{d.repo ?? r.component}</div>
+              {!d.workflows?.length ? (
+                <p className="text-[13px] text-ink-3">{r.message}</p>
+              ) : (
+                <ul>
+                  {d.workflows.map((w) => (
+                    <li key={w.name} className="flex items-baseline justify-between gap-3 border-b border-rule py-1.5 text-[13px] last:border-b-0">
+                      <a href={w.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2 hover:underline">
+                        <Glyph status={workflowStatus(w)} size={9} />
                         <span className="truncate">{w.name}</span>
                       </a>
-                      <span className="shrink-0 text-ink-2">
-                        {w.status === "completed" ? w.conclusion : w.status} · {describeAge(hoursSince(w.at))}
+                      <span className="num shrink-0 text-[12px] text-ink-2">
+                        {w.status === "completed" ? w.conclusion : w.status} · {ago(w.at, now)}
                       </span>
                     </li>
-                  );
-                })}
-              </ul>
+                  ))}
+                </ul>
+              )}
             </div>
           );
         })}
       </div>
-    </Panel>
+    </Section>
   );
 }
+
+// ─── TLS certificates ─────────────────────────────────────────────────────────
 
 interface CertInfo {
   host: string;
@@ -152,44 +213,45 @@ interface CertInfo {
   error?: string;
 }
 
-export function InfraPanel({ rows }: { rows: LatestRow[] }) {
+const CERT_SCALE_DAYS = 90; // Let's Encrypt's lifetime; longer certs just read as a full bar
+
+export function Certificates({ rows }: { rows: LatestRow[] }) {
   const tls = rows.find((r) => r.target_id === "infra.tls");
   const certs = ((tls?.details as { certs?: CertInfo[] } | null)?.certs ?? []).sort((a, b) => (a.daysLeft ?? -1) - (b.daysLeft ?? -1));
   const runnerErrors = rows.filter((r) => r.target_id.endsWith(".runner") && r.status !== "up");
+
   return (
-    <Panel title="TLS certificates" subtitle={tls?.message}>
+    <Section title="TLS certificates" note="Warns under 14 days">
       {runnerErrors.map((r) => (
-        <p key={r.target_id} className="mb-2 text-xs text-ink">
-          ✕ {r.component}: {r.message}
+        <p key={r.target_id} className="mb-3 flex items-baseline gap-2 text-[13px]">
+          <Glyph status="down" size={9} />
+          <span>
+            <span className="font-medium">{r.component}:</span> <span className="text-ink-2">{r.message}</span>
+          </span>
         </p>
       ))}
       {certs.length === 0 ? (
-        <p className="text-sm text-ink-2">No data yet.</p>
+        <p className="text-ink-2">No data yet.</p>
       ) : (
-        <table className="w-full text-left text-xs">
-          <thead className="text-ink-3">
-            <tr>
-              <th className="pb-2 font-normal">Host</th>
-              <th className="pb-2 font-normal">Issuer</th>
-              <th className="pb-2 text-right font-normal">Expires in</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {certs.map((c) => (
-              <tr key={c.host}>
-                <td className="py-1.5 pr-2">
-                  <span className="flex items-center gap-2 text-ink">
-                    <StatusIcon status={c.status} size={12} />
-                    {c.host}
-                  </span>
-                </td>
-                <td className="py-1.5 pr-2 text-ink-2">{c.error ?? c.issuer ?? "—"}</td>
-                <td className="py-1.5 text-right text-ink tabular">{c.daysLeft === null ? "—" : `${c.daysLeft} d`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul>
+          {certs.map((c) => {
+            const fill = c.status === "down" ? "var(--status-critical)" : c.status === "degraded" ? "var(--status-warning)" : "var(--ink-3)";
+            const share = c.daysLeft === null ? 0 : Math.max(0, Math.min(1, c.daysLeft / CERT_SCALE_DAYS));
+            return (
+              <li key={c.host} className="grid grid-cols-[1fr_56px_52px] items-center gap-x-3 border-b border-rule py-1.5 last:border-b-0">
+                <span className="flex min-w-0 items-center gap-2" title={c.error ?? c.issuer ?? undefined}>
+                  <Glyph status={c.status} size={9} />
+                  <span className="num truncate text-[12px]">{c.host}</span>
+                </span>
+                <span className="h-[4px] bg-wash" aria-hidden>
+                  <span className="block h-full" style={{ width: `${share * 100}%`, background: fill }} />
+                </span>
+                <span className="num text-right text-[12px]">{c.daysLeft === null ? "—" : `${c.daysLeft} d`}</span>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </Panel>
+    </Section>
   );
 }

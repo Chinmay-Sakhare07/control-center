@@ -82,7 +82,14 @@ export async function checkLogBase(): Promise<CheckResult[]> {
   let astraResult: CheckResult;
   const firstService = Array.isArray(services.json) ? (services.json as { service_name?: string }[])[0]?.service_name : undefined;
   if (!firstService) {
-    astraResult = result(astra, "unknown", services.ok ? "No services registered yet" : `Services lookup failed: ${services.error ?? services.status}`, services);
+    const why = !services.ok
+      ? `Services lookup failed: ${services.error}`
+      : services.status === 401
+        ? "Query key rejected (401)"
+        : services.status !== 200
+          ? `Services lookup returned HTTP ${services.status}`
+          : "No services registered yet";
+    astraResult = result(astra, "unknown", why, services);
   } else {
     const search = await probeWithRetry(
       `${urls.logbaseQuery}/logs/search?service=${encodeURIComponent(firstService)}&limit=1`,

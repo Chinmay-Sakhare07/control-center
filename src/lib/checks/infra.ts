@@ -123,7 +123,7 @@ async function checkRepoActions(repo: string): Promise<CheckResult> {
   const status: Status = failing.length ? "down" : "up";
   const message = failing.length
     ? `Failing: ${failing.map((w) => w.name).join(", ")}`
-    : `${workflows.length} workflow(s) passing`;
+    : `${workflows.length} workflow${workflows.length === 1 ? "" : "s"} passing`;
   return result(b, status, message, p, { repo, workflows });
 }
 

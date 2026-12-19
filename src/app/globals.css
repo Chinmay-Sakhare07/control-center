@@ -1,68 +1,125 @@
 @import "tailwindcss";
 
 /*
- * Role tokens. Status colors are fixed (never themed) and always paired with an icon + label.
- * Dark is the default look; light is its own selected step set, not an inversion.
+ * Command Center — an operations ledger, not a card grid.
+ *
+ * Paper and ink in light mode, carbon in dark: each its own selected step set, not an inversion.
+ * Structure comes from hairline rules, not boxes or shadows. Words are IBM Plex Sans; every
+ * figure is IBM Plex Mono with tabular numerals, so columns of numbers line up.
+ *
+ * Status colors are the fixed status palette and are reserved for state. They never color
+ * text, and they always travel with a shape (● ▲ ■ ○) and a word, never color alone.
  */
 :root {
-  color-scheme: dark;
-  --bg: #111111;
-  --surface-1: #191919;
-  --surface-2: #222222;
-  --border: #2c2c2c;
-  --text-primary: #efefef;
-  --text-secondary: #9c9c9c;
-  --text-muted: #6f6f6f;
-  --series-1: #338ced;
-  --grid: #2c2c2c;
+  color-scheme: light;
+  --paper: #f2f0ea;
+  --sheet: #f8f7f3;
+  --wash: #e7e4dc;
+  --rule: #d6d2c6;
+  --rule-strong: #1a1915;
+  --ink: #1a1915;
+  --ink-2: #56534a;
+  --ink-3: #85817a;
+  --tick: #c9c5b9; /* a healthy hour in the 24h strip: present, quiet */
 
   --status-good: #0aac23;
   --status-warning: #fbb315;
-  --status-serious: #f18a59;
   --status-critical: #dc3c3d;
-  --status-neutral: #7a7a7a;
-  --strip-empty: #262626;
+  --status-neutral: #85817a;
 }
 
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: dark) {
   :root {
-    color-scheme: light;
-    --bg: #f5f5f4;
-    --surface-1: #ffffff;
-    --surface-2: #f3f3f2;
-    --border: #e3e3e1;
-    --text-primary: #191919;
-    --text-secondary: #666666;
-    --text-muted: #8f8f8f;
-    --series-1: #257de0;
-    --grid: #ececec;
-    --strip-empty: #ececea;
+    color-scheme: dark;
+    --paper: #121210;
+    --sheet: #181815;
+    --wash: #23221e;
+    --rule: #2e2d28;
+    --rule-strong: #ebe8df;
+    --ink: #ebe8df;
+    --ink-2: #a29f94;
+    --ink-3: #75726a;
+    --tick: #3a3933;
+    --status-neutral: #75726a;
   }
 }
 
 @theme inline {
-  --color-bg: var(--bg);
-  --color-surface-1: var(--surface-1);
-  --color-surface-2: var(--surface-2);
-  --color-line: var(--border);
-  --color-ink: var(--text-primary);
-  --color-ink-2: var(--text-secondary);
-  --color-ink-3: var(--text-muted);
-  --color-series-1: var(--series-1);
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-wash: var(--wash);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
   --color-good: var(--status-good);
   --color-warning: var(--status-warning);
-  --color-serious: var(--status-serious);
   --color-critical: var(--status-critical);
-  --color-neutral: var(--status-neutral);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
-body {
-  background: var(--bg);
-  color: var(--text-primary);
+@layer base {
+  html {
+    background: var(--paper);
+  }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    border-radius: 1px;
+  }
 }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
+/* Column and section labels: small condensed caps. Used for labels only, never for content. */
+.label {
+  font-size: 11px;
+  font-weight: 500;
+  font-stretch: 85%;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* Every figure: mono, tabular, so digits line up down a column. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: -0.01em;
+}
+
+/* Links that read as text until you point at them. */
+.link {
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.link:hover {
+  text-decoration-color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-run {
+    animation: pulse-run 1.6s ease-in-out infinite;
+  }
+}
+@keyframes pulse-run {
+  50% {
+    opacity: 0.35;
+  }
 }
