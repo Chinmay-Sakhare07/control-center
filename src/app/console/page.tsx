@@ -74,7 +74,8 @@ async function Console() {
         {warn > 0 && <span className="text-crt-amber"> · {warn} warn</span>}
         {fail > 0 && <span className="text-crt-red"> · {fail} fail</span>} · last full check{" "}
         {data.lastRunAt ? `${clock(data.lastRunAt)} (${ago(data.lastRunAt, now)})` : "never"} · workflow buttons{" "}
-        {dispatch ? <span className="text-crt">enabled</span> : <span className="text-crt-amber">off, GITHUB_TOKEN not set</span>}
+        {dispatch ? <span className="text-crt">enabled</span> : <span className="text-crt-amber">off, GITHUB_TOKEN not set</span>} · alerts{" "}
+        {process.env.DISCORD_WEBHOOK_URL ? <span className="text-crt">to Discord</span> : <span className="text-crt-amber">off, DISCORD_WEBHOOK_URL not set</span>}
       </p>
 
       <section id="controls" aria-label="Controls" className="scroll-mt-4 space-y-10">
