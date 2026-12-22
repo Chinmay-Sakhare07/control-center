@@ -1,191 +1,74 @@
-import Link from "next/link";
+import { JetBrains_Mono } from "next/font/google";
 import { Suspense, type ReactNode } from "react";
-import { OpsGroup, type OpView } from "@/components/console/OpsGroup";
 import { Tag } from "@/components/console/Tag";
+import { Terminal, type TermGroup, type TermOp } from "@/components/console/Terminal";
 import { requireSession } from "@/lib/auth";
 import { LIMITS, PROJECTS } from "@/lib/config";
 import { dbConfigured } from "@/lib/db";
-import { ago, clock, TZ_LABEL } from "@/lib/format";
-import { canDispatch, latestRuns, type LatestRun } from "@/lib/github";
-import { OPERATIONS, WORKFLOWS, workflowKey, type WorkflowRef } from "@/lib/operations";
-import { loadDashboard, type LatestRow } from "@/lib/queries";
-import { rollup } from "@/lib/types";
+import { canDispatch, latestRuns } from "@/lib/github";
+import { CHECK_ALL, commandOf, OPERATIONS, WORKFLOWS } from "@/lib/operations";
+import { loadDashboard } from "@/lib/queries";
 
 // "check" commands run a suite inside the server action; cold starts can take most of a minute.
 export const maxDuration = 120;
 
+// A terminal face for the terminal: crisper than Plex at small sizes, ligatures off.
+const term = JetBrains_Mono({ variable: "--font-term", subsets: ["latin"], weight: ["400", "700"] });
+
 export default function ConsolePage() {
   return (
-    <div className="console min-h-dvh">
-      <div className="mx-auto w-full max-w-[1120px] px-5 pb-16 sm:px-8">
-        <Suspense fallback={<Boot />}>
-          <Console />
-        </Suspense>
-      </div>
+    <div className={`console ${term.variable}`}>
+      <Suspense fallback={<Boot />}>
+        <Console />
+      </Suspense>
     </div>
   );
 }
 
-const GROUPS = [
+const GROUPS: TermGroup[] = [
   ...PROJECTS.map((p) => ({ id: p.id as string, name: p.name, stack: p.stack.join(" · "), url: p.url as string | null })),
   { id: "infra", name: "Infrastructure", stack: "TLS · GitHub Actions · this app", url: null },
 ];
 
-// Components read top-down the way a request travels: page, API, data, then CI.
-const KIND_ORDER = ["frontend", "api", "database", "storage", "freshness", "tls", "ci"];
-
 async function Console() {
   await requireSession();
   if (!dbConfigured()) {
-    return <p className="py-16">DATABASE_URL is not set. Run npm run db:migrate after setting it.</p>;
+    return <p className="p-5">DATABASE_URL is not set. Run npm run db:migrate after setting it.</p>;
   }
 
   const [data, runs] = await Promise.all([loadDashboard(), latestRuns(WORKFLOWS)]);
-  const now = data.generatedAt;
   const dispatch = canDispatch();
-  const services = data.latest.filter((r) => r.kind !== "ci" && r.project !== "infra");
-  const ok = services.filter((r) => r.status === "up").length;
-  const fail = services.filter((r) => r.status === "down").length;
-  const warn = services.filter((r) => r.status === "degraded").length;
-  const projectsUp = PROJECTS.filter((p) => rollup(services.filter((r) => r.project === p.id).map((r) => r.status)) === "up").length;
-  const runByKey = new Map(runs.map((r) => [r.key, r]));
+  const ops: TermOp[] = [
+    ...OPERATIONS.map((o) => ({
+      id: o.id,
+      cmd: commandOf(o),
+      group: o.group,
+      does: o.does,
+      writes: o.kind === "workflow" ? o.writes : undefined,
+      blocked: o.kind === "workflow" && !dispatch ? "workflow commands are off: GITHUB_TOKEN is not set" : undefined,
+    })),
+    { id: CHECK_ALL, cmd: "check all", group: "infra", does: "Run every suite now, as the monitor does" },
+  ];
 
   return (
-    <>
-      <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-crt-rule py-4">
-        <div className="crt-glow text-[14px]">
-          <span className="text-crt-hi">command-center</span>
-          <span className="text-crt-dim">:</span>~/console<span className="text-crt-dim">$ </span>
-          <span className="text-crt-hi">status --all</span>
-          <span className="cursor" aria-hidden />
-        </div>
-        <nav className="flex gap-5 text-[12px]">
-          <a href="#controls" className="crt-link">controls</a>
-          <a href="#manual" className="crt-link">how it works</a>
-          <Link href="/" className="crt-link">ledger</Link>
-          <form action="/api/logout" method="post">
-            <button className="crt-link">sign out</button>
-          </form>
-        </nav>
-      </header>
-
-      <p className="py-5 text-[12px] text-crt-dim">
-        <span className="text-crt">{clock(now)} {TZ_LABEL}</span> · {projectsUp}/{PROJECTS.length} projects fully up · {ok} ok
-        {warn > 0 && <span className="text-crt-amber"> · {warn} warn</span>}
-        {fail > 0 && <span className="text-crt-red"> · {fail} fail</span>} · last full check{" "}
-        {data.lastRunAt ? `${clock(data.lastRunAt)} (${ago(data.lastRunAt, now)})` : "never"} · workflow buttons{" "}
-        {dispatch ? <span className="text-crt">enabled</span> : <span className="text-crt-amber">off, GITHUB_TOKEN not set</span>} · alerts{" "}
-        {process.env.DISCORD_WEBHOOK_URL ? <span className="text-crt">to Discord</span> : <span className="text-crt-amber">off, DISCORD_WEBHOOK_URL not set</span>}
-      </p>
-
-      <section id="controls" aria-label="Controls" className="scroll-mt-4 space-y-10">
-        {GROUPS.map((g) => {
-          const rows = data.latest
-            .filter((r) => (g.id === "infra" ? r.project === "infra" && (!r.target_id.endsWith(".runner") || r.status !== "up") : r.project === g.id))
-            .sort((a, z) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(z.kind));
-          const ops: OpView[] = OPERATIONS.filter((o) => o.group === g.id).map((o) => ({
-            id: o.id,
-            label: o.label,
-            does: o.does,
-            writes: o.kind === "workflow" ? o.writes : undefined,
-            blocked: o.kind === "workflow" && !dispatch ? "needs GITHUB_TOKEN" : undefined,
-          }));
-          const refs = WORKFLOWS.filter((w) => OPERATIONS.some((o) => o.group === g.id && o.kind === "workflow" && workflowKey({ repo: o.repo, file: o.workflow }) === workflowKey(w)));
-          return (
-            <div key={g.id}>
-              <h2 className="flex items-baseline gap-3">
-                <span className="text-crt-dim">──</span>
-                <span className="crt-glow text-[15px] font-medium text-crt-hi">{g.name}</span>
-                <span aria-hidden className="h-px flex-1 translate-y-[-4px] bg-crt-rule" />
-                <span className="hidden text-[11px] text-crt-dim sm:inline">{g.stack}</span>
-              </h2>
-
-              <ul className="mt-3" aria-label={`${g.name} components`}>
-                {rows.length === 0 && <li className="text-crt-dim">No results yet. Run a check.</li>}
-                {rows.map((r) => (
-                  <ComponentLine key={r.target_id} row={r} now={now} />
-                ))}
-              </ul>
-
-              {refs.length > 0 && (
-                <ul className="mt-2 text-[12px]" aria-label={`${g.name} workflow runs`}>
-                  {refs.map((w) => (
-                    <RunLine key={workflowKey(w)} run={runByKey.get(workflowKey(w))} wf={w} now={now} />
-                  ))}
-                </ul>
-              )}
-
-              <div className="mt-4">
-                <OpsGroup ops={ops} cwd={`~/${g.id}`} />
-              </div>
-            </div>
-          );
-        })}
-      </section>
-
-      <Manual dispatch={dispatch} />
-    </>
-  );
-}
-
-function ComponentLine({ row, now }: { row: LatestRow; now: number }) {
-  return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 py-0.5 sm:grid-cols-[auto_230px_minmax(0,1fr)_96px]">
-      <Tag tag={row.status} />
-      <span className="truncate text-crt-hi">{row.component}</span>
-      <span className="col-start-2 truncate text-crt-dim sm:col-start-auto" title={row.message}>
-        {row.latency_ms != null && <span className="text-crt">{row.latency_ms} ms · </span>}
-        {row.message}
-      </span>
-      <span className="hidden text-right text-[12px] text-crt-dim sm:block">{ago(row.checked_at, now)}</span>
-    </li>
-  );
-}
-
-function RunLine({ run, wf, now }: { run: LatestRun | undefined; wf: WorkflowRef; now: number }) {
-  // GitHub switches off scheduled workflows in a repo with no commits for 60 days.
-  const off = run?.state && run.state !== "active" ? run.state.replace("_", " by ").replace("inactivity", "GitHub: 60 days without commits") : null;
-  const tag =
-    off
-      ? "degraded"
-      : !run || run.error || !run.status
-      ? "unknown"
-      : run.status !== "completed"
-        ? "info"
-        : run.conclusion === "success"
-          ? "up"
-          : run.conclusion === "failure" || run.conclusion === "timed_out"
-            ? "down"
-            : "unknown";
-  const what = !run
-    ? "not read"
-    : run.error
-      ? `could not read: ${run.error}`
-      : !run.status
-        ? "never run"
-        : run.status !== "completed"
-          ? `${run.status.replace("_", " ")} now`
-          : `${run.conclusion ?? "done"} · ${run.event === "schedule" ? "scheduled" : run.event === "workflow_dispatch" ? "manual" : run.event} · ${ago(run.at, now)}`;
-  return (
-    <li className="flex flex-wrap gap-x-3 py-0.5">
-      <Tag tag={tag} />
-      <span className="text-crt-dim">last run of</span>
-      <span>{wf.repo ? `${wf.repo.split("/")[1]}/` : ""}{wf.file}</span>
-      <span className="text-crt-dim">{what}</span>
-      {off && <span className="text-crt-amber">{off}</span>}
-      {run?.url && (
-        <a href={run.url} target="_blank" rel="noreferrer" className="crt-link text-crt-dim">
-          log ↗
-        </a>
-      )}
-    </li>
+    <Terminal
+      rows={data.latest}
+      runs={runs}
+      groups={GROUPS}
+      ops={ops}
+      dispatch={dispatch}
+      alerts={Boolean(process.env.DISCORD_WEBHOOK_URL)}
+      lastRunAt={data.lastRunAt}
+      now={data.generatedAt}
+      manual={<Manual dispatch={dispatch} />}
+    />
   );
 }
 
 /** How the whole system works, written as a man page. */
 function Manual({ dispatch }: { dispatch: boolean }) {
   return (
-    <section id="manual" aria-labelledby="manual-title" className="mt-16 scroll-mt-4 border-t border-crt-rule pt-8">
+    <section aria-labelledby="manual-title" className="max-w-[100ch]">
       <div className="flex justify-between text-crt-dim">
         <span>COMMAND-CENTER(1)</span>
         <span className="hidden sm:inline">Operations Manual</span>
@@ -289,11 +172,12 @@ function Manual({ dispatch }: { dispatch: boolean }) {
 
       <ManSection title="CONSOLE COMMANDS">
         <dl className="space-y-1">
-          <Def term="check">runs that project&apos;s suite here and now, saves the result and applies the alert rules, exactly as the monitor does</Def>
-          <Def term="seed">starts the seed workflow on GitHub. Asks for a second press, because it writes to the live app</Def>
+          <Def term="check">runs a suite here and now (a project, tls, ci, or all), saves the result and applies the alert rules, exactly as the monitor does</Def>
+          <Def term="seed">starts the project&apos;s seed workflow on GitHub. Asks Proceed? [y/N] first, because it writes to the live app</Def>
           <Def term="--dry-run">same workflow, reads and reports but writes nothing</Def>
           <Def term="wake">opens Duologue in a headless browser so Streamlit Cloud wakes it</Def>
           <Def term="monitor">runs the scheduled monitor now, which also proves the GitHub → Vercel path works</Def>
+          <Def term="status, runs">print the latest results and the latest run of every workflow, as of when the page loaded or the last check</Def>
         </dl>
         {!dispatch && (
           <p className="mt-2 text-crt-amber">
@@ -316,9 +200,9 @@ function Manual({ dispatch }: { dispatch: boolean }) {
 
 function ManSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mt-8">
-      <h3 className="crt-glow font-medium text-crt-hi">{title}</h3>
-      <div className="mt-2 pl-0 sm:pl-8 [&>:not(pre)]:max-w-[92ch]">{children}</div>
+    <div className="mt-5">
+      <h3 className="font-bold text-crt-hi">{title}</h3>
+      <div className="mt-1 pl-0 sm:pl-[4ch]">{children}</div>
     </div>
   );
 }
@@ -354,10 +238,10 @@ function State({ tag, children }: { tag: "up" | "degraded" | "down" | "unknown";
 
 function Boot() {
   return (
-    <div aria-busy aria-label="Loading" className="py-6 text-crt-dim">
+    <div aria-busy aria-label="Loading" className="h-dvh px-3 pt-3 text-crt-dim sm:px-5">
       <div>command-center: reading results…</div>
       <div>
-        <span className="cursor" aria-hidden />
+        <span className="term-cursor"> </span>
       </div>
     </div>
   );

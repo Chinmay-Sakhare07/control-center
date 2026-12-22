@@ -82,10 +82,12 @@ Any seed workflow can be started from the Actions tab, with an optional **dry ru
 
 ## Console
 
-`/console` (linked from the ledger) is a terminal-style page with one block per project: each component's latest state, the last run of its workflows, and buttons to fire them by hand. The page also has a manual explaining how the whole system works.
+`/console` (linked from the ledger) is a terminal. Type at the prompt, or click any command in the output (that's how it works on a phone):
 
-- **check** runs that project's suite in the app right away, saves the results and applies the alert rules, exactly as the monitor does.
-- **seed**, **seed --dry-run**, **wake** and **monitor** start the matching GitHub workflow. They need `GITHUB_TOKEN` with *Actions: read and write* on this repo and on `Log_Analytics_System`, whose own *Generate and Ship Logs* workflow is LogBase's **seed**. **seed** writes to the live app, so it asks for a second press.
+- `status [project]`, `runs`: the latest results, and the latest run of every workflow.
+- `check <project|tls|ci|all>` runs suites in the app right away, saves the results and applies the alert rules, exactly as the monitor does.
+- `seed <project> [--dry-run]`, `wake duologue` and `monitor` start the matching GitHub workflow. They need `GITHUB_TOKEN` with *Actions: read and write* on this repo and on `Log_Analytics_System`, whose own *Generate and Ship Logs* workflow is LogBase's **seed**. A command that writes to a live app asks `Proceed? [y/N]` first.
+- `man` prints a manual explaining how the whole system works. Also `help`, `open <project>`, `history`, `clear`, `ledger`, `logout`; Tab completes, ↑ ↓ recall history, Ctrl+L clears.
 
 The browser sends only an operation id. What each id does is fixed in `src/lib/operations.ts`.
 

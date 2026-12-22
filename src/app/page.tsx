@@ -1,22 +1,21 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { ActionsList, Certificates, ChangeLog, SeedLedger } from "@/components/Panels";
+import { Activity, Attention, Projects, System } from "@/components/Overview";
 import { RunChecksButton } from "@/components/RunChecksButton";
-import { LedgerHeader, ProjectGroup } from "@/components/ServiceLedger";
 import { requireSession } from "@/lib/auth";
 import { PROJECTS } from "@/lib/config";
 import { dbConfigured } from "@/lib/db";
 import { statusChanges } from "@/lib/derive";
 import { ago, clock, pct, TZ_LABEL } from "@/lib/format";
 import { loadDashboard, type LatestRow } from "@/lib/queries";
-import { rollup, type Status } from "@/lib/types";
+import { rollup, STATUS_RANK, type Status } from "@/lib/types";
 
 // "Run checks" runs every suite inside a server action; cold starts can take most of a minute.
 export const maxDuration = 120;
 
 export default function Page() {
   return (
-    <div className="mx-auto w-full max-w-[1360px] px-5 sm:px-8">
+    <div className="mx-auto w-full max-w-[1240px] px-5 sm:px-8">
       <Suspense fallback={<Skeleton />}>
         <Dashboard />
       </Suspense>
@@ -33,62 +32,47 @@ async function Dashboard() {
   const services = data.latest.filter((r) => r.kind !== "ci" && r.project !== "infra");
   const overall: Status = rollup(services.map((r) => r.status));
   const checked = services.filter((r) => r.status !== "unknown");
-  const down = services.filter((r) => r.status === "down");
-  const degraded = services.filter((r) => r.status === "degraded");
+  const issues = services.filter((r) => r.status === "down" || r.status === "degraded");
+  // Automation problems (failing workflows, certificates) are listed too, after the services.
+  const opsIssues = data.latest.filter((r) => (r.kind === "ci" || r.target_id === "infra.tls") && (r.status === "down" || r.status === "degraded"));
+  const attention = [...issues, ...opsIssues].sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
   const uptimes = services.map((r) => data.uptime7d[r.target_id]).filter((v): v is number => v != null);
   const avgUptime = uptimes.length ? uptimes.reduce((a, b) => a + b, 0) / uptimes.length : null;
-  const seeded7d = data.seedTotals.reduce((n, t) => n + t.last7d, 0);
   const lastAt = data.lastRunAt ? Date.parse(data.lastRunAt) : null;
   // The monitor runs every 45 min; allow for GitHub's scheduled-run delays before calling it stuck.
   const monitorStale = lastAt !== null && now - lastAt > 1.75 * 3_600_000;
-  const changes = statusChanges(data.history, data.latest);
 
   return (
     <>
       <Masthead lastAt={lastAt} now={now} stale={monitorStale} />
 
-      <section className="grid gap-x-12 gap-y-8 py-9 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:py-12">
+      <section className="py-10 lg:py-14">
+        <h1 className="max-w-[22ch] text-[34px] leading-[1.05] font-semibold tracking-[-0.025em] text-balance sm:text-[46px]">
+          {headline(overall, issues, data.latest.length === 0)}
+        </h1>
+        {checked.length > 0 && (
+          <p className="num mt-4 text-[13px] text-ink-2">
+            {checked.filter((r) => r.status === "up").length} of {checked.length} components up
+            {avgUptime != null && <> · {pct(avgUptime)} uptime over 7 days</>}
+            {lastAt !== null && (
+              <>
+                {" "}
+                · checked {ago(lastAt, now)}
+              </>
+            )}
+          </p>
+        )}
+      </section>
+
+      <div className="grid gap-x-14 gap-y-12 pb-16 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0">
-          <h1 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.025em] text-balance sm:text-[46px]">
-            {headline(overall, down.length, degraded.length, data.latest.length === 0)}
-          </h1>
-          {(down.length > 0 || degraded.length > 0) && (
-            <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[15px] text-ink-2">
-              {[...down, ...degraded].map((r) => (
-                <li key={r.target_id}>
-                  {projectName(r)} <span className="text-ink">{r.component}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Attention issues={attention} history={data.history} now={now} />
+          <Projects data={data} now={now} />
         </div>
-
-        <dl className="grid grid-cols-2 border-t border-rule sm:grid-cols-4 lg:border-t-0">
-          <Figure label="Components up" value={`${checked.filter((r) => r.status === "up").length}/${checked.length}`} note={services.length > checked.length ? `${services.length - checked.length} not checked` : "all checked"} index={0} />
-          <Figure label="Uptime · 7 d" value={avgUptime == null ? "—" : pct(avgUptime)} note="mean of components" index={1} />
-          <Figure label="Needs attention" value={String(down.length + degraded.length)} note={down.length ? `${down.length} down` : degraded.length ? `${degraded.length} degraded` : "nothing open"} index={2} />
-          <Figure label="Seeded · 7 d" value={seeded7d.toLocaleString("en-US")} note="demo records" index={3} />
-        </dl>
-      </section>
-
-      <section aria-label="Services" className="pb-14">
-        <LedgerHeader />
-        <div className="space-y-9">
-          {PROJECTS.map((p) => (
-            <ProjectGroup key={p.id} project={p} rows={data.latest.filter((r) => r.project === p.id)} history={data.history} uptime={data.uptime7d} now={now} />
-          ))}
-        </div>
-      </section>
-
-      <div className="grid gap-x-12 gap-y-12 pb-16 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-7">
-          <SeedLedger data={data} now={now} />
-        </div>
-        <div className="min-w-0 space-y-12 lg:col-span-5">
-          <ChangeLog changes={changes} />
-          <Certificates rows={data.latest} />
-          <ActionsList rows={data.latest} now={now} />
-        </div>
+        <aside className="min-w-0 space-y-12">
+          <Activity changes={statusChanges(data.history, data.latest, 20)} runs={data.seedRuns} now={now} />
+          <System data={data} now={now} stale={monitorStale} alerts={Boolean(process.env.DISCORD_WEBHOOK_URL)} />
+        </aside>
       </div>
 
       <footer className="num flex flex-wrap justify-between gap-2 border-t border-rule py-5 text-[11px] text-ink-3">
@@ -99,27 +83,21 @@ async function Dashboard() {
   );
 }
 
-function headline(overall: Status, down: number, degraded: number, empty: boolean): string {
-  if (empty) return "Waiting for the first check.";
-  if (down) return `${down} ${down === 1 ? "component is" : "components are"} down${degraded ? `, ${degraded} degraded` : ""}.`;
-  if (degraded) return `${degraded} ${degraded === 1 ? "component is" : "components are"} degraded.`;
-  if (overall === "up") return "All systems operational.";
-  return "Nothing could be checked yet.";
-}
-
 const projectName = (r: LatestRow) => PROJECTS.find((p) => p.id === r.project)?.name ?? "";
 
-// Dividers per position: 2 per row on phones, 4 in a row from sm up.
-const FIGURE_EDGE = ["", "border-l border-rule pl-6", "sm:border-l sm:border-rule sm:pl-6", "border-l border-rule pl-6"];
-
-function Figure({ label, value, note, index }: { label: string; value: string; note: string; index: number }) {
-  return (
-    <div className={`py-3 pr-6 sm:py-0 ${FIGURE_EDGE[index]}`}>
-      <dt className="label">{label}</dt>
-      <dd className="num mt-2 text-[30px] leading-none font-medium tracking-[-0.03em]">{value}</dd>
-      <dd className="mt-2 text-[12px] whitespace-nowrap text-ink-3">{note}</dd>
-    </div>
-  );
+/** Names the problem when there is one, rather than counting it. */
+function headline(overall: Status, issues: LatestRow[], empty: boolean): string {
+  if (empty) return "Waiting for the first check.";
+  if (issues.length === 1) {
+    const r = issues[0];
+    return `${projectName(r)} ${r.component} is ${r.status === "down" ? "down" : "degraded"}.`;
+  }
+  if (issues.length > 1) {
+    const projects = [...new Set(issues.map(projectName))];
+    const list = projects.length === 1 ? projects[0] : `${projects.slice(0, -1).join(", ")} and ${projects.at(-1)}`;
+    return `${issues.length} problems in ${list}.`;
+  }
+  return overall === "up" ? "All systems operational." : "Nothing could be checked yet.";
 }
 
 function Masthead({ lastAt, now, stale }: { lastAt: number | null; now: number; stale: boolean }) {
@@ -185,16 +163,13 @@ function Skeleton() {
       <div className="py-12">
         <div className="h-11 w-[min(560px,80%)] bg-wash" />
       </div>
-      {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="mb-9 border-t border-rule-strong pt-4">
-          <div className="mb-4 h-4 w-32 bg-wash" />
-          {Array.from({ length: 3 }, (_, j) => (
-            <div key={j} className="border-b border-rule py-3">
-              <div className="h-3 w-full bg-wash" />
-            </div>
-          ))}
-        </div>
-      ))}
+      <div className="border-t border-rule-strong">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="border-b border-rule py-5">
+            <div className="h-4 w-full max-w-[640px] bg-wash" />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

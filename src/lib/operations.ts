@@ -63,3 +63,14 @@ export const WORKFLOWS: WorkflowRef[] = [
     OPERATIONS.flatMap((o) => (o.kind === "workflow" ? [{ repo: o.repo, file: o.workflow }] : [])).map((w) => [workflowKey(w), w]),
   ).values(),
 ];
+
+/** "check all": every suite at once, as the monitor runs them. Not an Operation: it has no single suite. */
+export const CHECK_ALL = "check-all";
+
+/** The console command for an operation, e.g. "seed medinexus --dry-run". */
+export function commandOf(o: Operation): string {
+  if (o.kind === "check") return `check ${o.suite === "github" ? "ci" : o.suite}`;
+  if (o.label === "monitor") return "monitor";
+  const [verb, ...flags] = o.label.split(" ");
+  return [verb, o.group, ...flags].join(" ");
+}

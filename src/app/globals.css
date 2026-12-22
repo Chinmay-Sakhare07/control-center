@@ -110,6 +110,14 @@
   letter-spacing: -0.01em;
 }
 
+/* Expandable rows: native <details>, with a chevron that turns when open. */
+summary::-webkit-details-marker {
+  display: none;
+}
+details[open] > summary .chev {
+  transform: rotate(90deg);
+}
+
 /* Links that read as text until you point at them. */
 .link {
   text-decoration: underline;
@@ -133,30 +141,38 @@
 }
 
 /*
- * The console (/console): a phosphor terminal, dark in both color schemes. Green is the text
- * color here, so state is carried by the bracketed word ([  OK  ] [ WARN ] [ FAIL ] [ ---- ]),
- * with amber and red only on the warning and failure words.
+ * The console (/console): a terminal. Dark in both color schemes, one face (JetBrains Mono,
+ * ligatures off) on a strict character grid, no glow, no boxes. Green is the text color, so
+ * state is carried by the bracketed word ([  OK  ] [ WARN ] [ FAIL ] [ ---- ]), with amber and red
+ * only on the warning and failure words.
  */
 .console {
-  --crt-bg: #080b09;
-  --crt-raise: #0d130f;
-  --crt-rule: #1d2e23;
-  --crt-fg: #62e88f;
-  --crt-dim: #45a868;
-  --crt-hi: #c8ffd8;
-  --crt-amber: #ffc24a;
-  --crt-red: #ff6e61;
+  --crt-bg: #0a0c0b;
+  --crt-raise: #111512;
+  --crt-rule: #1c2620;
+  --crt-fg: #6ef29d;
+  --crt-dim: #5c9f75;
+  --crt-hi: #e9fff0;
+  --crt-amber: #ffbd4f;
+  --crt-red: #ff6a5c;
   color-scheme: dark;
   background: var(--crt-bg);
   color: var(--crt-fg);
-  font-family: var(--font-mono);
+  font-family: var(--font-term), var(--font-mono);
+  font-variant-ligatures: none;
   font-variant-numeric: tabular-nums slashed-zero;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+@media (min-width: 640px) {
+  .console {
+    font-size: 13.5px;
+  }
 }
 :root:has(.console),
 :root:has(.console) body {
-  background: #080b09;
+  background: #0a0c0b;
 }
 .console ::selection {
   background: var(--crt-fg);
@@ -164,35 +180,60 @@
 }
 .console :focus-visible {
   outline: 1px solid var(--crt-hi);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-.crt-glow {
-  text-shadow: 0 0 10px rgb(98 232 143 / 0.35);
+.term-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--crt-rule) transparent;
 }
-.crt-link {
+
+/* A command in the output: runs when clicked. Reads as text until you point at it. */
+.term-cmd {
+  color: var(--crt-fg);
   text-decoration: underline;
   text-decoration-color: var(--crt-rule);
   text-underline-offset: 3px;
+  cursor: pointer;
 }
-.crt-link:hover {
+.term-cmd:hover {
+  background: var(--crt-fg);
+  color: var(--crt-bg);
+  text-decoration: none;
+}
+.term-cmd-write {
+  color: var(--crt-amber);
+}
+.term-cmd-write:hover {
+  background: var(--crt-amber);
+}
+.term-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.term-link:hover {
   color: var(--crt-hi);
-  text-decoration-color: var(--crt-hi);
 }
-.cursor {
-  display: inline-block;
-  width: 0.62em;
-  height: 1.15em;
-  margin-left: 1px;
-  vertical-align: text-bottom;
-  background: currentColor;
+
+/* The block cursor: inverse video, blinking while the prompt has focus, hollow when it doesn't. */
+.term-cursor,
+.term-cursor-idle {
+  white-space: pre;
+}
+.term-cursor {
+  background: var(--crt-fg);
+  color: var(--crt-bg);
+}
+.term-cursor-idle {
+  box-shadow: inset 0 0 0 1px var(--crt-dim);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cursor {
-    animation: cursor-blink 1.1s steps(1) infinite;
+  .term-cursor {
+    animation: cursor-blink 1.06s steps(1) infinite;
   }
 }
 @keyframes cursor-blink {
   50% {
-    opacity: 0;
+    background: transparent;
+    color: var(--crt-hi);
   }
 }
