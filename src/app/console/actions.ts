@@ -60,7 +60,18 @@ export async function fireOperation(prev: Log, form: FormData): Promise<Log> {
     ok: r.ok,
     lines: [
       { tag: r.ok ? "info" : "error", text: r.ok ? `${r.message}: ${op.repo ? `${op.repo.split("/")[1]}/` : ""}${op.workflow}${op.inputs ? ` (${Object.entries(op.inputs).map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}` : r.message },
-      ...(r.ok ? [{ tag: "info" as const, text: "Runs on GitHub's servers and takes 1-10 min. Results land in Seed runs on the ledger." }] : []),
+      ...(r.ok
+        ? [
+            {
+              tag: "info" as const,
+              text: op.repo
+                ? "Runs on GitHub's servers in that repo, about 1 min. Its logs show up in LogBase and in Log freshness above."
+                : op.workflow.startsWith("seed-")
+                  ? "Runs on GitHub's servers and takes 1-10 min. Results land in Seed runs on the ledger."
+                  : "Runs on GitHub's servers, usually under a minute. The run line above shows the result.",
+            },
+          ]
+        : []),
     ],
     url: r.url,
   });
