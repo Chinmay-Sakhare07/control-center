@@ -4,8 +4,7 @@
   python purge.py medinexus --yes      # remove it
   python purge.py duologue --yes --older-than-days 30
 
-LogBase events live in their own project (e.g. "storefront"), so they never mix with MediNexus's
-real logs; to retire them, revoke the seeder key / drop that project with LogBase's CLI.
+LogBase has no seeder here: its demo logs come from MediNexus and from LogBase's own generator.
 """
 
 from __future__ import annotations
@@ -66,7 +65,7 @@ def purge_duologue(rec: Recorder, yes: bool, days: int | None) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("project", choices=["medinexus", "duologue", "logbase"])
+    ap.add_argument("project", choices=["medinexus", "duologue"])
     ap.add_argument("--yes", action="store_true", help="actually delete")
     ap.add_argument("--older-than-days", type=int, default=None)
     args = ap.parse_args()
@@ -75,10 +74,8 @@ def main() -> None:
     rec = Recorder(args.project)
     if args.project == "medinexus":
         purge_medinexus(rec, args.yes, args.older_than_days)
-    elif args.project == "duologue":
-        purge_duologue(rec, args.yes, args.older_than_days)
     else:
-        print(__doc__.split("\n\n")[-1])
+        purge_duologue(rec, args.yes, args.older_than_days)
     if not args.yes:
         print("(dry run — add --yes to delete)")
 

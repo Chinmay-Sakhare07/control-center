@@ -1,4 +1,3 @@
 # Shared by all seeders. Duologue's own requirements are installed from its checkout.
 requests>=2.32
 psycopg[binary]>=3.2
-Faker>=30

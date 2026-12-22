@@ -29,15 +29,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from faker import Faker
-
+import people
 from common import DRY_RUN, ApiError, Recorder, Tally, chance, http_session, log, run_seeder, wait_until_healthy
 
 API = os.getenv("MEDINEXUS_API_URL", "https://medinexus-api-zw2m.onrender.com").rstrip("/")
 IST = ZoneInfo("Asia/Kolkata")  # MediNexus schedules in IST calendar days
 UTC = timezone.utc
-
-fakers = [Faker("en_US"), Faker("en_IN")]
 
 # ─── Clinical flavour ─────────────────────────────────────────────────────────
 
@@ -246,25 +243,25 @@ def collect_payments(api: MediNexus, rec: Recorder, tally: Tally) -> None:
 
 
 def make_patient(doctors: list[dict]) -> dict[str, Any]:
-    fk = random.choice(fakers)
-    gender = random.choices(["M", "F", "O"], weights=[48, 49, 3])[0]
-    first = fk.first_name_male() if gender == "M" else fk.first_name_female() if gender == "F" else fk.first_name()
-    last = fk.last_name()
-    dob = fk.date_of_birth(minimum_age=1, maximum_age=88)
-    slug = re.sub(r"[^a-z]", "", f"{first}.{last}".lower()) or "patient"
-    contact = random.choice(fakers)
+    p = people.person()
+    home = people.home()
+    marital = people.marital_status(p)
+    relation = people.emergency_relation(p, marital)
+    contact = people.relative(p, relation)
+    # A spouse or parent usually shares the home, so the same area code; friends may not.
+    contact_phone = people.phone(home.area_codes if relation != "friend" else random.choice(people.TOWNS)[2])
     return {
-        "firstName": first[:50],
-        "lastName": last[:50],
-        "dateOfBirth": dob.isoformat(),
-        "gender": gender,
-        "phoneNumber": f"+1 {random.randint(200, 989)}{random.randint(1000000, 9999999)}" if fk is fakers[0] else f"+91 9{random.randint(100000000, 999999999)}",
-        # example.com is reserved (RFC 2606): never a real inbox. Also marks seeded patients.
-        "email": f"{slug}{random.randint(10, 99)}@example.com",
-        "address": fk.address().replace("\n", ", ")[:200],
+        "firstName": p.first[:50],
+        "lastName": p.last[:50],
+        "dateOfBirth": p.dob.isoformat(),
+        "gender": p.gender,
+        "phoneNumber": people.phone(home.area_codes),
+        # example.* domains are reserved (RFC 2606): never a real inbox. Also marks seeded patients.
+        "email": people.email(p),
+        "address": home.address[:200],
         "bloodType": random.choices(["O+", "A+", "B+", "AB+", "O-", "A-", "B-", "AB-"], weights=[37, 30, 10, 4, 7, 6, 2, 1])[0],
-        "emergencyContact": f"{contact.name()} ({random.choice(['spouse', 'parent', 'sibling', 'friend'])})"[:100],
-        "maritalStatus": random.choices(["Single", "Married", "Divorced", "Widowed"], weights=[35, 50, 10, 5])[0] if dob.year < 2006 else "Single",
+        "emergencyContact": f"{contact.name} ({people.relation_label(relation, contact)}) - {contact_phone}"[:100],
+        "maritalStatus": marital,
         "primaryPhysicianId": random.choice(doctors)["doctorId"] if doctors and chance(0.7) else None,
     }
 

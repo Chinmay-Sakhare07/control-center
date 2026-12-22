@@ -4,14 +4,14 @@ import type { CheckResult } from "../types";
 import { base, checkWebsite, result } from "./helpers";
 
 /**
- * MediNexus: React on Netlify, .NET API on Render, MySQL on Aiven.
+ * MediNexus: React on Netlify, .NET API on Render, MySQL-compatible TiDB Cloud (Starter).
  * GET /health runs `SELECT 1`, so one request covers both the API and the DB:
  *   200 {status:"ok", db:"up"}  |  503 {status:"degraded", db:"unreachable"|"not configured"}
  */
 export async function checkMediNexus(): Promise<CheckResult[]> {
   const web = base("medinexus", "web", "Frontend (Netlify)", "frontend");
   const api = base("medinexus", "api", "API (Render)", "api");
-  const db = base("medinexus", "db", "MySQL (Aiven)", "database");
+  const db = base("medinexus", "db", "MySQL (TiDB Cloud)", "database");
 
   const [webResult, health] = await Promise.all([
     checkWebsite(web, urls.medinexusWeb),
@@ -53,7 +53,7 @@ export async function checkMediNexus(): Promise<CheckResult[]> {
         ? result(db, "down", `Health check reports db: ${body.db}`, null, {
             hint:
               body.db === "unreachable"
-                ? "Aiven free-tier services power off when idle — power it on in the Aiven console."
+                ? "Check the cluster in the TiDB Cloud console (status, monthly spending limit), then Render's ConnectionStrings__HospitalDb."
                 : undefined,
           })
         : result(db, "unknown", "Health payload had no db field");

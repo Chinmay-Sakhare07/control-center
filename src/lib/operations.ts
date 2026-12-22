@@ -1,12 +1,16 @@
+import { PROJECTS } from "./config";
 import type { SuiteId } from "./runner";
 import type { ProjectId } from "./types";
+
+const LOGBASE_REPO = PROJECTS.find((p) => p.id === "logbase")!.repo;
 
 /**
  * Everything the console can fire. The browser only ever sends an operation id; what that id
  * does (which suite, which workflow, which inputs) is fixed here on the server.
  *
  *   check     runs a check suite inside this app, saves the results, sends alerts
- *   workflow  dispatches a GitHub Actions workflow in the control-center repo
+ *   workflow  dispatches a GitHub Actions workflow, in the control-center repo unless `repo` says
+ *             otherwise (LogBase's own log generator lives in the LogBase repo)
  */
 export type Operation =
   | { id: string; group: ProjectId | "infra"; kind: "check"; suite: SuiteId; label: string; does: string }
@@ -15,6 +19,8 @@ export type Operation =
       group: ProjectId | "infra";
       kind: "workflow";
       workflow: string;
+      /** owner/name; default CONTROL_CENTER_REPO. The token needs Actions: read and write on it. */
+      repo?: string;
       inputs?: Record<string, string>;
       label: string;
       does: string;
@@ -28,8 +34,7 @@ export const OPERATIONS: Operation[] = [
   { id: "seed-medinexus-dry", group: "medinexus", kind: "workflow", workflow: "seed-medinexus.yml", inputs: { dry_run: "true" }, label: "seed --dry-run", does: "Sign in and log what a seed run would create, without writing anything" },
 
   { id: "check-logbase", group: "logbase", kind: "check", suite: "logbase", label: "check", does: "Probe the frontend, both Fly.io APIs, Neon (via /projects) and Astra (via a log search)" },
-  { id: "seed-logbase", group: "logbase", kind: "workflow", workflow: "seed-logbase.yml", inputs: { dry_run: "false" }, writes: true, label: "seed", does: "Send realistic logs for the hours since the last run to the ingestion API" },
-  { id: "seed-logbase-dry", group: "logbase", kind: "workflow", workflow: "seed-logbase.yml", inputs: { dry_run: "true" }, label: "seed --dry-run", does: "Generate the log batch and report its size, without sending it" },
+  { id: "seed-logbase", group: "logbase", kind: "workflow", repo: LOGBASE_REPO, workflow: "keep-warm.yaml", writes: true, label: "seed", does: "Run LogBase's own Generate and Ship Logs workflow: 30 s of simulated auth, payment and gateway logs, shipped to the ingestion API" },
 
   { id: "check-duologue", group: "duologue", kind: "check", suite: "duologue", label: "check", does: "Probe the Streamlit app, the Supabase episodes table and the latest MP3" },
   { id: "seed-duologue", group: "duologue", kind: "workflow", workflow: "seed-duologue.yml", inputs: { dry_run: "false" }, writes: true, label: "seed", does: "Run the real pipeline: Groq script → TTS → MP3 → Supabase (takes several minutes)" },
@@ -45,5 +50,16 @@ export const OPERATIONS: Operation[] = [
 
 export const operation = (id: string) => OPERATIONS.find((o) => o.id === id);
 
-/** Workflows the console shows the latest run of, in display order. */
-export const WORKFLOW_FILES = ["monitor.yml", "seed-medinexus.yml", "seed-logbase.yml", "seed-duologue.yml", "wake-streamlit.yml"] as const;
+export interface WorkflowRef {
+  repo?: string; // default CONTROL_CENTER_REPO
+  file: string;
+}
+
+export const workflowKey = (w: WorkflowRef) => `${w.repo ?? ""}:${w.file}`;
+
+/** Every workflow the console can start, once each, in display order. */
+export const WORKFLOWS: WorkflowRef[] = [
+  ...new Map(
+    OPERATIONS.flatMap((o) => (o.kind === "workflow" ? [{ repo: o.repo, file: o.workflow }] : [])).map((w) => [workflowKey(w), w]),
+  ).values(),
+];

@@ -89,8 +89,8 @@ export function SeedLedger({ data, now }: { data: DashboardData; now: number }) 
 
   return (
     <Section title="Seed activity" note={`Weekdays 10:00 & 16:00 ${TZ_LABEL}`}>
-      <dl className="mb-5 grid grid-cols-3 border-y border-rule">
-        {["medinexus", "logbase", "duologue"].map((p, i) => {
+      <dl className="mb-5 grid grid-cols-2 border-y border-rule">
+        {["medinexus", "duologue"].map((p, i) => {
           const t = byProject.get(p);
           const last = data.seedRuns.find((r) => r.project === p && r.status !== "skipped");
           return (

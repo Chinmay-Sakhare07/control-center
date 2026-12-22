@@ -82,28 +82,36 @@ async function checkRepoActions(repo: string): Promise<CheckResult> {
   const headers: Record<string, string> = { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
   if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
 
-  // With a token (5,000 req/h): list workflows, then fetch each one's latest run, so a chatty
-  // keep-alive can't push a weekly CI workflow off the page. Without one (60 req/h shared on
-  // Vercel), fall back to a single call over the last 100 runs.
+  // List the workflows first: that says which are active, and which GitHub has switched off.
+  // With a token (5,000 req/h), then fetch each active one's latest run, so a chatty keep-alive
+  // can't push a weekly CI workflow off the page. Without one (60 req/h shared on Vercel), fall
+  // back to a single call over the last 100 runs.
   const gh = (path: string) => probe(`https://api.github.com/repos/${repo}${path}`, { headers, timeoutMs: 15_000, maxBodyChars: 3_000_000 });
-  const p = await gh(process.env.GITHUB_TOKEN ? "/actions/workflows?per_page=50" : "/actions/runs?per_page=100&exclude_pull_requests=true");
+  const p = await gh("/actions/workflows?per_page=50");
   if (!p.ok) return result(b, "unknown", `GitHub API unreachable: ${p.error}`, p, { repo });
   if (p.status === 404) return result(b, "unknown", `Repo ${repo} not found (private? set GITHUB_TOKEN)`, p, { repo });
   if (p.status === 403 || p.status === 429) return result(b, "unknown", "GitHub rate limit hit — set GITHUB_TOKEN", p, { repo });
   if (p.status !== 200) return result(b, "unknown", `GitHub API HTTP ${p.status}`, p, { repo });
 
+  const defs = (p.json as { workflows?: { id: number; name: string; state: string }[] })?.workflows ?? [];
+  const active = defs.filter((w) => w.state === "active");
+  // GitHub disables scheduled workflows in a repo with no commits for 60 days. A manual disable
+  // is deliberate, so only this one is reported.
+  const switchedOff = defs.filter((w) => w.state === "disabled_inactivity").map((w) => w.name);
+
   let runs: WorkflowRun[];
   if (process.env.GITHUB_TOKEN) {
-    const defs = ((p.json as { workflows?: { id: number; state: string }[] })?.workflows ?? []).filter((w) => w.state === "active");
     const latest = await Promise.all(
-      defs.map(async (w) => {
+      active.map(async (w) => {
         const r = await gh(`/actions/workflows/${w.id}/runs?per_page=1&exclude_pull_requests=true`);
         return ((r.json as { workflow_runs?: WorkflowRun[] })?.workflow_runs ?? [])[0];
       }),
     );
     runs = latest.filter((r): r is WorkflowRun => Boolean(r));
   } else {
-    runs = (p.json as { workflow_runs?: WorkflowRun[] })?.workflow_runs ?? [];
+    const r = await gh("/actions/runs?per_page=100&exclude_pull_requests=true");
+    const ids = new Set(active.map((w) => w.id));
+    runs = ((r.json as { workflow_runs?: WorkflowRun[] })?.workflow_runs ?? []).filter((x) => ids.has(x.workflow_id));
   }
   runs.sort((a, z) => z.created_at.localeCompare(a.created_at));
   const latestByWorkflow = new Map<number, WorkflowRun>();
@@ -118,13 +126,20 @@ async function checkRepoActions(repo: string): Promise<CheckResult> {
     at: r.updated_at,
   }));
 
-  if (workflows.length === 0) return result(b, "unknown", "No workflow runs yet", p, { repo, workflows });
+  const off = switchedOff.length ? `${switchedOff.join(", ")} switched off by GitHub after 60 days without commits` : null;
+  if (workflows.length === 0) {
+    const why = off ?? (defs.length === 0 ? "No workflows in this repo" : "No workflow runs yet");
+    return result(b, off ? "degraded" : "unknown", why, p, { repo, workflows, switchedOff });
+  }
   const failing = workflows.filter((w) => w.status === "completed" && (w.conclusion === "failure" || w.conclusion === "timed_out"));
-  const status: Status = failing.length ? "down" : "up";
-  const message = failing.length
-    ? `Failing: ${failing.map((w) => w.name).join(", ")}`
-    : `${workflows.length} workflow${workflows.length === 1 ? "" : "s"} passing`;
-  return result(b, status, message, p, { repo, workflows });
+  const status: Status = failing.length ? "down" : off ? "degraded" : "up";
+  const message = [
+    failing.length ? `Failing: ${failing.map((w) => w.name).join(", ")}` : `${workflows.length} workflow${workflows.length === 1 ? "" : "s"} passing`,
+    off,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return result(b, status, message, p, { repo, workflows, switchedOff });
 }
 
 export async function checkGitHubActions(): Promise<CheckResult[]> {

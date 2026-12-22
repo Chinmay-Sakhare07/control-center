@@ -54,12 +54,12 @@ export async function fireOperation(prev: Log, form: FormData): Promise<Log> {
     }
   }
 
-  const r = await dispatchWorkflow(op.workflow, op.inputs);
+  const r = await dispatchWorkflow(op.workflow, op.inputs, op.repo);
   return push({
     op: op.label,
     ok: r.ok,
     lines: [
-      { tag: r.ok ? "info" : "error", text: r.ok ? `${r.message}: ${op.workflow}${op.inputs ? ` (${Object.entries(op.inputs).map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}` : r.message },
+      { tag: r.ok ? "info" : "error", text: r.ok ? `${r.message}: ${op.repo ? `${op.repo.split("/")[1]}/` : ""}${op.workflow}${op.inputs ? ` (${Object.entries(op.inputs).map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}` : r.message },
       ...(r.ok ? [{ tag: "info" as const, text: "Runs on GitHub's servers and takes 1-10 min. Results land in Seed runs on the ledger." }] : []),
     ],
     url: r.url,

@@ -1,15 +1,17 @@
+import type { WorkflowRef } from "./operations";
 import { probe } from "./probe";
 
 /**
- * GitHub Actions in the control-center repo: start a workflow, and read each workflow's latest run.
- * Starting one needs GITHUB_TOKEN with "Actions: read and write" on that repo. Reading works
- * without a token for a public repo, but shares GitHub's 60 requests/hour limit per IP.
+ * GitHub Actions: start a workflow, and read each workflow's latest run. Workflows live in the
+ * control-center repo unless a ref names another repo. Starting one needs GITHUB_TOKEN with
+ * "Actions: read and write" on that repo. Reading works without a token for a public repo, but
+ * shares GitHub's 60 requests/hour limit per IP.
  */
 
 const API = "https://api.github.com";
 
-function repo(): string | null {
-  return process.env.CONTROL_CENTER_REPO || null;
+function repo(target?: string): string | null {
+  return target || process.env.CONTROL_CENTER_REPO || null;
 }
 
 function headers(): Record<string, string> {
@@ -26,8 +28,8 @@ export interface DispatchResult {
   url: string | null; // the run, or the workflow's run list when GitHub doesn't return the run
 }
 
-export async function dispatchWorkflow(file: string, inputs?: Record<string, string>): Promise<DispatchResult> {
-  const r = repo();
+export async function dispatchWorkflow(file: string, inputs?: Record<string, string>, target?: string): Promise<DispatchResult> {
+  const r = repo(target);
   if (!r) return { ok: false, message: "CONTROL_CENTER_REPO is not set", url: null };
   if (!process.env.GITHUB_TOKEN) return { ok: false, message: "GITHUB_TOKEN is not set, so workflows can't be started from here", url: null };
 
@@ -51,9 +53,9 @@ export async function dispatchWorkflow(file: string, inputs?: Record<string, str
     p.status === 401
       ? "GITHUB_TOKEN was rejected (expired or revoked?)"
       : p.status === 403
-        ? "GITHUB_TOKEN lacks the Actions: read and write permission on this repo"
+        ? `GITHUB_TOKEN lacks Actions: read and write on ${r}: add that repo to the token`
         : p.status === 404
-          ? `Workflow ${file} not found in ${r}, or the token can't see the repo`
+          ? `Workflow ${file} not found in ${r}, or GITHUB_TOKEN doesn't include that repo`
           : p.status === 422
             ? `GitHub refused the inputs: ${detail ?? "unprocessable"}`
             : `GitHub answered HTTP ${p.status}${detail ? `: ${detail}` : ""}`;
@@ -61,7 +63,11 @@ export async function dispatchWorkflow(file: string, inputs?: Record<string, str
 }
 
 export interface LatestRun {
+  key: string; // workflowKey of the ref
+  repo: string | null;
   file: string;
+  /** active, or why it won't run: disabled_inactivity (60 days without commits), disabled_manually ... */
+  state: string | null;
   name: string | null;
   status: string | null; // queued | in_progress | completed
   conclusion: string | null; // success | failure | cancelled | skipped ...
@@ -71,21 +77,26 @@ export interface LatestRun {
   error?: string;
 }
 
-/** The newest run of each workflow, read live (not from the last monitor run). Never throws. */
-export async function latestRuns(files: readonly string[]): Promise<LatestRun[]> {
-  const r = repo();
+/** The newest run and the state of each workflow, read live (not from the last monitor run). Never throws. */
+export async function latestRuns(refs: readonly WorkflowRef[]): Promise<LatestRun[]> {
   return Promise.all(
-    files.map(async (file): Promise<LatestRun> => {
-      const empty = { file, name: null, status: null, conclusion: null, event: null, url: null, at: null };
+    refs.map(async (ref): Promise<LatestRun> => {
+      const r = repo(ref.repo);
+      const empty = { key: `${ref.repo ?? ""}:${ref.file}`, repo: r, file: ref.file, state: null, name: null, status: null, conclusion: null, event: null, url: null, at: null };
       if (!r) return { ...empty, error: "CONTROL_CENTER_REPO is not set" };
-      const p = await probe(`${API}/repos/${r}/actions/workflows/${file}/runs?per_page=1`, { headers: headers(), timeoutMs: 8_000 });
+      const base = `${API}/repos/${r}/actions/workflows/${ref.file}`;
+      const [wf, p] = await Promise.all([
+        probe(base, { headers: headers(), timeoutMs: 8_000 }),
+        probe(`${base}/runs?per_page=1`, { headers: headers(), timeoutMs: 8_000 }),
+      ]);
       if (!p.ok) return { ...empty, error: p.error ?? "unreachable" };
       if (p.status === 403 || p.status === 429) return { ...empty, error: "GitHub rate limit" };
       if (p.status === 404) return { ...empty, error: "not found" };
       if (p.status !== 200) return { ...empty, error: `HTTP ${p.status}` };
+      const state = wf.ok && wf.status === 200 ? (((wf.json ?? {}) as { state?: string }).state ?? null) : null;
       const run = ((p.json ?? {}) as { workflow_runs?: { name: string; status: string; conclusion: string | null; event: string; html_url: string; created_at: string }[] }).workflow_runs?.[0];
-      if (!run) return empty;
-      return { file, name: run.name, status: run.status, conclusion: run.conclusion, event: run.event, url: run.html_url, at: run.created_at };
+      if (!run) return { ...empty, state };
+      return { ...empty, state, name: run.name, status: run.status, conclusion: run.conclusion, event: run.event, url: run.html_url, at: run.created_at };
     }),
   );
 }

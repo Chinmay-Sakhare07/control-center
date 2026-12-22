@@ -7,7 +7,7 @@ import { LIMITS, PROJECTS } from "@/lib/config";
 import { dbConfigured } from "@/lib/db";
 import { ago, clock, TZ_LABEL } from "@/lib/format";
 import { canDispatch, latestRuns, type LatestRun } from "@/lib/github";
-import { OPERATIONS, WORKFLOW_FILES } from "@/lib/operations";
+import { OPERATIONS, WORKFLOWS, workflowKey, type WorkflowRef } from "@/lib/operations";
 import { loadDashboard, type LatestRow } from "@/lib/queries";
 import { rollup } from "@/lib/types";
 
@@ -40,7 +40,7 @@ async function Console() {
     return <p className="py-16">DATABASE_URL is not set. Run npm run db:migrate after setting it.</p>;
   }
 
-  const [data, runs] = await Promise.all([loadDashboard(), latestRuns(WORKFLOW_FILES)]);
+  const [data, runs] = await Promise.all([loadDashboard(), latestRuns(WORKFLOWS)]);
   const now = data.generatedAt;
   const dispatch = canDispatch();
   const services = data.latest.filter((r) => r.kind !== "ci" && r.project !== "infra");
@@ -48,7 +48,7 @@ async function Console() {
   const fail = services.filter((r) => r.status === "down").length;
   const warn = services.filter((r) => r.status === "degraded").length;
   const projectsUp = PROJECTS.filter((p) => rollup(services.filter((r) => r.project === p.id).map((r) => r.status)) === "up").length;
-  const runByFile = new Map(runs.map((r) => [r.file, r]));
+  const runByKey = new Map(runs.map((r) => [r.key, r]));
 
   return (
     <>
@@ -89,7 +89,7 @@ async function Console() {
             writes: o.kind === "workflow" ? o.writes : undefined,
             blocked: o.kind === "workflow" && !dispatch ? "needs GITHUB_TOKEN" : undefined,
           }));
-          const files = [...new Set(OPERATIONS.filter((o) => o.group === g.id && o.kind === "workflow").map((o) => (o.kind === "workflow" ? o.workflow : "")))];
+          const refs = WORKFLOWS.filter((w) => OPERATIONS.some((o) => o.group === g.id && o.kind === "workflow" && workflowKey({ repo: o.repo, file: o.workflow }) === workflowKey(w)));
           return (
             <div key={g.id}>
               <h2 className="flex items-baseline gap-3">
@@ -106,10 +106,10 @@ async function Console() {
                 ))}
               </ul>
 
-              {files.length > 0 && (
+              {refs.length > 0 && (
                 <ul className="mt-2 text-[12px]" aria-label={`${g.name} workflow runs`}>
-                  {files.map((f) => (
-                    <RunLine key={f} run={runByFile.get(f)} file={f} now={now} />
+                  {refs.map((w) => (
+                    <RunLine key={workflowKey(w)} run={runByKey.get(workflowKey(w))} wf={w} now={now} />
                   ))}
                 </ul>
               )}
@@ -141,9 +141,13 @@ function ComponentLine({ row, now }: { row: LatestRow; now: number }) {
   );
 }
 
-function RunLine({ run, file, now }: { run: LatestRun | undefined; file: string; now: number }) {
+function RunLine({ run, wf, now }: { run: LatestRun | undefined; wf: WorkflowRef; now: number }) {
+  // GitHub switches off scheduled workflows in a repo with no commits for 60 days.
+  const off = run?.state && run.state !== "active" ? run.state.replace("_", " by ").replace("inactivity", "GitHub: 60 days without commits") : null;
   const tag =
-    !run || run.error || !run.status
+    off
+      ? "degraded"
+      : !run || run.error || !run.status
       ? "unknown"
       : run.status !== "completed"
         ? "info"
@@ -165,8 +169,9 @@ function RunLine({ run, file, now }: { run: LatestRun | undefined; file: string;
     <li className="flex flex-wrap gap-x-3 py-0.5">
       <Tag tag={tag} />
       <span className="text-crt-dim">last run of</span>
-      <span>{file}</span>
+      <span>{wf.repo ? `${wf.repo.split("/")[1]}/` : ""}{wf.file}</span>
       <span className="text-crt-dim">{what}</span>
+      {off && <span className="text-crt-amber">{off}</span>}
       {run?.url && (
         <a href={run.url} target="_blank" rel="noreferrer" className="crt-link text-crt-dim">
           log ↗
@@ -208,7 +213,7 @@ function Manual({ dispatch }: { dispatch: boolean }) {
    MediNexus     LogBase       Duologue AI       Portfolio     TLS certs     GitHub CI
    Netlify       Vercel        Streamlit         Netlify       7 hosts       5 repos
    Render API    Fly API ×2    Supabase DB
-   Aiven MySQL   Neon, Astra   Supabase bucket
+   TiDB Cloud    Neon, Astra   Supabase bucket
                                                      │
                                                      v
                                      ┌───────────────────────────────┐
@@ -271,8 +276,8 @@ function Manual({ dispatch }: { dispatch: boolean }) {
 
       <ManSection title="DEMO DATA">
         <dl className="space-y-1">
-          <Def term="medinexus">signs in as the demo staff and works the clinic through the real API: registers patients, books open slots, moves earlier visits through check-in → vitals → consultation → bill, and collects payments</Def>
-          <Def term="logbase">back-fills realistic storefront logs for the hours since the last run, busier in US business hours, with an occasional incident</Def>
+          <Def term="medinexus">signs in as the demo staff and works the clinic through the real API: registers patients, books open slots, moves earlier visits through check-in → vitals → consultation → bill, and collects payments. Patients are fictional Greater Boston residents with names in the mix of the US census, 555-01xx phone numbers and example.com emails</Def>
+          <Def term="logbase">nothing of its own: MediNexus ships real logs to it on every request, and seed runs LogBase&apos;s own Generate and Ship Logs workflow (simulated auth, payment and gateway logs), which also runs daily at 09:00 UTC from the LogBase repo</Def>
           <Def term="duologue">runs the app&apos;s real pipeline headless: Groq writes a script, TTS voices it, the MP3 goes to Supabase</Def>
         </dl>
         <p className="mt-2 text-crt-dim">
@@ -291,7 +296,7 @@ function Manual({ dispatch }: { dispatch: boolean }) {
         </dl>
         {!dispatch && (
           <p className="mt-2 text-crt-amber">
-            Workflow commands are off: set GITHUB_TOKEN to a fine-grained token with Actions: read and write on the control-center repo.
+            Workflow commands are off: set GITHUB_TOKEN to a fine-grained token with Actions: read and write on the control-center and Log_Analytics_System repos.
           </p>
         )}
       </ManSection>

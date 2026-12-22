@@ -26,7 +26,7 @@ export const PROJECTS: ProjectMeta[] = [
     tagline: "Hospital management — scheduling, visits, billing",
     url: urls.medinexusWeb,
     repo: "Chinmay-Sakhare07/MediNexus",
-    stack: ["Netlify", "Render (.NET 9)", "Aiven MySQL"],
+    stack: ["Netlify", "Render (.NET 9)", "TiDB Cloud (MySQL)"],
   },
   {
     id: "logbase",
